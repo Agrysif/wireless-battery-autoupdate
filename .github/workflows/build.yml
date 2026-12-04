@@ -86,11 +86,6 @@ jobs:
           ./installer/build-installer.ps1 -Version $env:UPSTREAM_VERSION
           Move-Item "dist/BatteryHub-Setup-$env:UPSTREAM_VERSION.exe" "dist/WirelessBattery-Setup-$env:VERSION.exe"
 
-      - name: Test clean install and both migration states from 1.0.8.1
-        shell: pwsh
-        timeout-minutes: 12
-        run: ./tk/.github/test-install.ps1
-
       - name: Package complete source (GPL)
         shell: pwsh
         run: |
@@ -109,8 +104,31 @@ jobs:
             up/dist/wireless-battery-*-source.tar.gz
             up/dist/headsetcontrol-4.3.0.tar.gz
 
-  publish:
+  install-tests:
     needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, legacy-off, legacy-on]
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TEST_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: WirelessBattery-${{ needs.build.outputs.version }}
+          path: up/dist
+      - name: Exercise installer in a fresh VM
+        shell: pwsh
+        run: ./.github/test-install.ps1
+
+  publish:
+    needs: [build, install-tests]
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-latest
     permissions:
