@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}_is1'
-$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$run = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $settings = 'HKCU:\Software\WirelessBattery'
 $old = Join-Path $PWD 'legacy-1.0.8.1.exe'
 $new = Join-Path $PWD "up/dist/WirelessBattery-Setup-$env:VERSION.exe"
@@ -23,10 +23,11 @@ function Assert-Installation([bool]$autostart, [bool]$mustRelaunch) {
     if ((Test-Path (Join-Path $loc 'WirelessBattery.exe')) -or (Get-Process WirelessBattery -ErrorAction SilentlyContinue)) {
         throw 'Legacy executable or process remains'
     }
-    $start = Get-ItemPropertyValue $run -Name WirelessBattery -ErrorAction SilentlyContinue
+    $start = [Microsoft.Win32.Registry]::GetValue($run, 'WirelessBattery', $null)
     if (($autostart -and $start -ne ('"' + $exe + '"')) -or (-not $autostart -and $start)) {
         throw "Unexpected autostart target: $start"
     }
+    Write-Host "Installation in $loc; expected autostart=$autostart; expected relaunch=$mustRelaunch."
     if ($mustRelaunch) {
         Start-Sleep 4
         if (-not (Get-Process BatteryHub -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)) {
