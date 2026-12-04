@@ -1,0 +1,42 @@
+name: Verify live Toolkit update
+on:
+  push:
+    branches: [verify-toolkit-1.1.2.1]
+permissions:
+  contents: read
+jobs:
+  signed-update:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - name: Install 1.0.8.1 and let it update itself
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Invoke-RestMethod https://mytoolkit.ru/files/programmy/wireless-battery/latest.json
+          if ($manifest.version -ne '1.1.2.1' -or $manifest.sha256 -ne '0311358990b843e49ea0b557226cc95e23a687ac932fb19493757f864947db52') { throw 'Unexpected live update' }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}_is1'
+          $settings = 'HKEY_CURRENT_USER\Software\WirelessBattery'
+          $run = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
+          $legacy = Join-Path $PWD 'legacy.exe'
+          Invoke-WebRequest https://github.com/Agrysif/wireless-battery-autoupdate/releases/download/v1.0.8.1/WirelessBattery-Setup-1.0.8.1.exe -OutFile $legacy
+          if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne '70ec4e3113f8552b17b6a3e530ba48efc7f5380ff90e3b1b13036ed948803c8d') { throw 'Legacy installer hash mismatch' }
+          $setup = Start-Process $legacy -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/MERGETASKS="!autostart"' -PassThru
+          if (-not $setup.WaitForExit(90000) -or $setup.ExitCode -ne 0) { throw 'Legacy install failed' }
+          $dir = (Get-ItemProperty $key).InstallLocation
+          [Microsoft.Win32.Registry]::SetValue($settings,'AutoUpdate',1,[Microsoft.Win32.RegistryValueKind]::DWord)
+          $old = Start-Process (Join-Path $dir 'WirelessBattery.exe') -PassThru
+          for ($i=0; $i -lt 72; $i++) {
+            Start-Sleep 10
+            $process = Get-Process BatteryHub -ErrorAction SilentlyContinue
+            $installed = Get-ItemProperty $key
+            if ($process -and $installed.DisplayVersion -eq '1.1.2' -and -not (Get-Process WirelessBattery -ErrorAction SilentlyContinue)) {
+              if ($installed.InstallLocation -ne $dir -or (Test-Path (Join-Path $dir 'WirelessBattery.exe'))) { throw 'Unexpected installation location or remaining legacy exe' }
+              if ([Microsoft.Win32.Registry]::GetValue($settings,'TkUpdateTried','') -ne '1.1.2.1') { throw 'Automatic attempt marker not recorded' }
+              if ([Microsoft.Win32.Registry]::GetValue($run,'WirelessBattery',$null)) { throw 'Update unexpectedly enabled autostart' }
+              Write-Host "Auto-updated over HTTPS from PID $($old.Id) to BatteryHub PID $($process.Id)."
+              exit 0
+            }
+          }
+          Write-Host "Last automatic attempt: $([Microsoft.Win32.Registry]::GetValue($settings,'TkUpdateTried','none'))"
+          throw 'The old app did not complete its signed automatic update'
