@@ -9,9 +9,9 @@
 
 ## Как это устроено
 
-1. Раз в 2 часа GitHub Actions смотрит релизы автора. Версию, которая вышла **не меньше 12 часов назад**,
-   он скачивает в исходниках, добавляет автообновление ([`patch/`](patch)), собирает, прогоняет тесты автора и свои
-   и выпускает здесь как `X.Y.Z.R` (X.Y.Z — версия автора, R — номер нашей доработки).
+1. GitHub Actions собирает зафиксированную версию исходников автора с патчем ([`patch/`](patch)).
+   Для выпуска требуется явный запуск на `main`, а перед публикацией проверяются тесты, чистая
+   установка и переход с 1.0.8.1. Версия сборки записывается как `X.Y.Z.R` (R — номер доработки Тулкита).
 2. Сервер mytoolkit.ru раз в час забирает релиз, сверяет SHA-256 с тем, что публикует GitHub, и подписывает
    `latest.json` ключом ECDSA P-256. Закрытый ключ есть только на сервере.
 3. Программа раз в 6 часов скачивает `latest.json`, проверяет подпись, скачивает установщик, сверяет его SHA-256
@@ -28,8 +28,9 @@
 ## Сборка вручную
 
 ```
-python patch/apply.py <папка с исходниками автора> 1.0.8.1
-cd <папка> && make && installer/build-installer.ps1 -Version 1.0.8.1
+python patch/apply.py <папка с исходниками автора> 1.1.2.1
+cd <папка> && make VERSION=1.1.2 CHANNEL=dev
+powershell -File installer/build-installer.ps1 -Version 1.1.2
 ```
 
 ---
@@ -40,8 +41,8 @@ An unofficial build of [Wireless Battery](https://github.com/krisgfx9/Wireless-D
 **krisgfx9** (battery levels of wireless mice, headsets, keyboards and controllers on the Windows taskbar).
 The only difference: it **updates itself silently** to new upstream versions.
 
-- Every 2 hours GitHub Actions takes the newest upstream release that is **at least 12 hours old**, applies
-  [`patch/`](patch), builds it, runs the upstream tests and ours, and publishes it here as `X.Y.Z.R`.
+- GitHub Actions builds pinned upstream source with [`patch/`](patch). Explicit publication from
+  `main` requires the Windows tests, including a clean install and migration from 1.0.8.1.
 - mytoolkit.ru mirrors the release hourly, checks its SHA-256 against GitHub and signs `latest.json`
   with an ECDSA P-256 key that never leaves the server.
 - The app checks `latest.json` every 6 hours, verifies the signature and the installer's SHA-256, and runs the

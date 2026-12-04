@@ -43,6 +43,12 @@ def main():
     if not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', version):
         fail('bad version ' + version)
 
+    if not os.path.isfile(os.path.join(up, 'installer/BatteryHub.iss')):
+        if os.path.isfile(os.path.join(up, 'installer/WirelessBattery.iss')):
+            from legacy_apply import main as legacy_main
+            return legacy_main()
+        fail('unrecognized installer layout')
+
     # 1. Our files.
     for name in ('tk_update.h', 'tk_update.cpp'):
         shutil.copyfile(os.path.join(HERE, name), os.path.join(up, 'src', name))
@@ -78,33 +84,41 @@ def main():
     s = s[:m.end()] + nl + m.group(1) + 'tkupdate::Start();' + s[m.end():]
     write(up, 'src/main.cpp', s)
 
-    # 3. Makefile: BCrypt for SHA-256 and the signature check.
-    mk = read(up, 'Makefile')
-    m = one(r'^LIBS[ \t]*:?=[^\n]*?(?=\r?$)', mk, 'Makefile LIBS')
-    if '-lbcrypt' not in m.group(0):
-        mk = mk[:m.end()] + ' -lbcrypt' + mk[m.end():]
-    write(up, 'Makefile', mk)
+    # 3. The Toolkit build uses only its existing signed feed, not the author's updater.
+    block = (r'^([ \t]*)AppendMenuW\(m, MF_STRING \| \(updates::Busy'
+             r'[^\n]*\n[ \t]*UINT updateFlags[^\n]*\n[^\n]*\n'
+             r'[ \t]*AppendMenuW\(m, updateFlags, ID_AUTO_UPDATE,[^\n]*\n')
+    m = one(block, s, 'upstream update menu')
+    s = s[:m.start()] + s[m.end():]
+    for pattern in (
+        r'^[ \t]*icons\.Set\(m, ID_UPDATE,[^\n]*\n',
+        r'^[ \t]*case ID_UPDATE:[^\n]*\n',
+        r'^[ \t]*case ID_AUTO_UPDATE:[^\n]*\n',
+        r'^[ \t]*updates::Initialize\(\);[^\n]*\n',
+    ):
+        m = one(pattern, s, 'upstream updater hook')
+        s = s[:m.start()] + s[m.end():]
+    m = one(r'updates::Tick\(h\);', s, 'upstream updater timer')
+    s = s[:m.start()] + s[m.end():]
+    write(up, 'src/main.cpp', s)
 
-    # 4. Installer: our notice file, restart after a silent update.
-    iss = read(up, 'installer/WirelessBattery.iss')
+    # 4. Accept the flag sent by 1.0.8.1. Use upstream IsUpdate semantics to keep
+    # the existing autostart choice and migrate it to BatteryHub.exe.
+    iss_path = 'installer/BatteryHub.iss'
+    iss = read(up, iss_path)
     nl = '\r\n' if '\r\n' in iss else '\n'
-    m = one(r'^Source: "\{#Root\}\\LICENSE";[^\n]*?(?=\r?$)', iss, 'installer LICENSE line')
-    iss = iss[:m.end()] + nl + 'Source: "{#Root}\\TK_MODIFICATIONS.txt"; DestDir: "{app}"; Flags: ignoreversion' + iss[m.end():]
+    license_line = next((line for line in iss.splitlines() if line.startswith(r'Source: "{#Root}\LICENSE";')), '')
+    if not license_line:
+        fail('missing installer license')
+    iss = iss.replace(license_line, license_line + nl +
+                      r'Source: "{#Root}\TK_MODIFICATIONS.txt"; DestDir: "{app}"; Flags: ignoreversion', 1)
+    old = "Result := ExpandConstant('{param:WBUPDATE|0}') = '1';"
+    if iss.count(old) != 1:
+        fail('unexpected installer IsUpdate')
+    iss = iss.replace(old, "Result := ExpandConstant('{param:TKUPDATE|0}') = '1';")
     m = one(r'^\[Run\][ \t]*(?=\r?$)', iss, 'installer [Run]')
-    iss = (iss[:m.end()] + nl + 'Filename: "{app}\\WirelessBattery.exe"; Flags: nowait; Check: TkAfterUpdate' + iss[m.end():])
-    one(r'^\[Code\][ \t]*(?=\r?$)', iss, 'installer [Code]')
-    if not iss.endswith(nl):
-        iss += nl
-    iss += nl.join([
-        '',
-        '{ mytoolkit.ru build: the app runs this installer with /TKUPDATE=1 to update itself; start it again afterwards. }',
-        'function TkAfterUpdate(): Boolean;',
-        'begin',
-        "  Result := ExpandConstant('{param:TKUPDATE|0}') = '1';",
-        'end;',
-        '',
-    ])
-    write(up, 'installer/WirelessBattery.iss', iss)
+    iss = (iss[:m.end()] + nl + r'Filename: "{app}\BatteryHub.exe"; Flags: nowait; Check: IsUpdate' + iss[m.end():])
+    write(up, iss_path, iss)
 
     # 5. Russian menu text (other languages show the English one until translated).
     ru = read(up, 'lang/ru.txt')
